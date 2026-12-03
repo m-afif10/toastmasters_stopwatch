@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hue Stopwatch</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #262053;
+      color: #faf8ff;
+      font: 1rem system-ui, sans-serif;
+      transition: background-color 400ms ease;
+    }
+
+    main {
+      max-width: 68rem;
+      margin: 0 auto;
+      padding: clamp(1rem, 5vw, 3rem);
+    }
+
+    header { margin-bottom: 1rem; }
+    h1 { display: inline-block; font-size: 1.4rem; margin: 0; }
+    h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
+    p { color: #d4cde5; line-height: 1.5; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 1rem;
+    }
+
+    .panel {
+      padding: clamp(1rem, 3vw, 2rem);
+      background: #151222;
+      border-radius: 1.5rem;
+      border: 1px solid #ffffff30;
+      box-shadow: 0 12px 36px #0003;
+    }
+
+    .stopwatch {
+      display: grid;
+      align-content: center;
+      min-height: 18rem;
+      text-align: center;
+    }
+
+    #status { color: #d4cde5; }
+
+    #time {
+      margin: 1rem 0 1.5rem;
+      font-size: clamp(2rem, 5.5vw, 4.5rem);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -.06em;
+    }
+
+    #fraction { color: #cbbaff; font-size: .55em; }
+
+    .buttons {
+      display: flex;
+      justify-content: center;
+      gap: .6rem;
+    }
+
+    button, input {
+      min-height: 2.75rem;
+      border: 1px solid #655981;
+      border-radius: .65rem;
+      background: #252039;
+      color: inherit;
+      font: inherit;
+    }
+
+    button { padding: .5rem .9rem; cursor: pointer; }
+    button:hover { background: #39314e; }
+    #toggle { min-width: 7rem; background: #dacbff; color: #211439; font-weight: 700; }
+    #toggle:hover { background: #ebe2ff; }
+
+    button:focus-visible, input:focus-visible {
+      outline: 3px solid #cbbaff;
+      outline-offset: 3px;
+    }
+
+    .rule {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 3rem 2.75rem;
+      align-items: center;
+      gap: .5rem;
+      margin-bottom: .5rem;
+    }
+
+    .rule input { width: 100%; min-width: 0; padding: .35rem; }
+    .rule button { padding: .25rem; }
+    .starting { margin: 1rem 0; }
+    .labels { font-size: .875rem; color: #d4cde5; }
+    #add { width: 100%; margin-top: .5rem; }
+    #message:empty { display: none; }
+
+    @media (max-width: 720px) {
+      .layout { grid-template-columns: 1fr; }
+      .stopwatch { min-height: 14rem; }
+      #time { font-size: clamp(2rem, 10vw, 4rem); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      body { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>Hue Stopwatch</h1></header>
+
+    <div class="layout">
+      <section class="panel stopwatch" aria-label="Stopwatch">
+        <div id="status" role="status">Ready</div>
+        <div id="time" role="timer" aria-label="Elapsed time">
+          <span id="clock">00:00:00</span><span id="fraction">.00</span>
+        </div>
+        <div class="buttons">
+          <button type="button" id="toggle">Start</button>
+          <button type="button" id="reset">Reset</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="settings-heading">
+        <h2 id="settings-heading">Background settings</h2>
+        <p>Choose a starting color and when the background changes.</p>
+
+        <label class="rule starting">
+          Starting color
+          <input type="color" id="base">
+        </label>
+
+        <div class="rule labels" aria-hidden="true">
+          <span>Elapsed seconds</span>
+          <span>Color</span>
+        </div>
+
+        <div id="rules"></div>
+        <button type="button" id="add">+ Add color change</button>
+        <p id="message" role="status"></p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const get = id => document.getElementById(id);
+    const storageKey = 'hue-stopwatch-settings';
+
+    let settings = {
+      base: '#262053',
+      rules: [
+        { at: 10, color: '#155c53' },
+        { at: 30, color: '#8d3d28' }
+      ]
+    };
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      if (saved && Array.isArray(saved.rules)) settings = saved;
+    } catch {
+      // Use the defaults if browser storage is unavailable.
+    }
+
+    let elapsed = 0;
+    let startedAt = null;
+    let animationFrame = null;
+    let activeColor = '';
+
+    const clock = get('clock');
+    const fraction = get('fraction');
+    const toggle = get('toggle');
+    const status = get('status');
+    const base = get('base');
+    const rules = get('rules');
+    const add = get('add');
+    const message = get('message');
+    const header = document.querySelector('header');
+
+    const pad = value => String(value).padStart(2, '0');
+
+    function draw() {
+      const runningTime = startedAt === null ? 0 : performance.now() - startedAt;
+      const milliseconds = elapsed + runningTime;
+      const seconds = Math.floor(milliseconds / 1000);
+
+      clock.textContent = [
+        Math.floor(seconds / 3600),
+        Math.floor(seconds / 60) % 60,
+        seconds % 60
+      ].map(pad).join(':');
+
+      fraction.textContent = '.' + pad(Math.floor(milliseconds / 10) % 100);
+
+      let color = settings.base;
+      let latestChange = 0;
+
+      for (const rule of settings.rules) {
+        if (rule.at > latestChange && rule.at <= seconds) {
+          latestChange = rule.at;
+          color = rule.color;
+        }
+      }
+
+      if (color === activeColor) return;
+
+      activeColor = color;
+      document.body.style.backgroundColor = color;
+
+      // Keep the title readable on both light and dark backgrounds.
+      const channels = color.slice(1).match(/.{2}/g).map(hex => {
+        const value = parseInt(hex, 16) / 255;
+        return value <= 0.04045
+          ? value / 12.92
+          : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      const [red, green, blue] = channels;
+      const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      header.style.color = luminance > 0.179 ? '#000' : '#fff';
+    }
+
+    function tick() {
+      draw();
+      animationFrame = requestAnimationFrame(tick);
+    }
+
+    toggle.addEventListener('click', () => {
+      if (startedAt === null) {
+        startedAt = performance.now();
+        status.textContent = 'Running';
+        toggle.textContent = 'Pause';
+        tick();
+      } else {
+        elapsed += performance.now() - startedAt;
+        startedAt = null;
+        cancelAnimationFrame(animationFrame);
+        status.textContent = 'Paused';
+        toggle.textContent = 'Resume';
+        draw();
+      }
+    });
+
+    get('reset').addEventListener('click', () => {
+      cancelAnimationFrame(animationFrame);
+      elapsed = 0;
+      startedAt = null;
+      status.textContent = 'Ready';
+      toggle.textContent = 'Start';
+      draw();
+    });
+
+    function saveSettings() {
+      message.textContent = '';
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(settings));
+      } catch {
+        message.textContent = 'This browser could not save your settings for next time.';
+      }
+      draw();
+    }
+
+    function renderRules() {
+      rules.replaceChildren();
+
+      settings.rules.forEach((rule, index) => {
+        const row = document.createElement('div');
+        row.className = 'rule';
+        row.innerHTML = `
+          <input type="number" min="1" step="1" required>
+          <input type="color">
+          <button type="button">×</button>
+        `;
+
+        const [time, color, remove] = row.children;
+        time.value = rule.at;
+        color.value = rule.color;
+
+        time.setAttribute('aria-label', `Elapsed seconds for change ${index + 1}`);
+        color.setAttribute('aria-label', `Background color for change ${index + 1}`);
+        remove.setAttribute('aria-label', `Remove color change ${index + 1}`);
+
+        time.addEventListener('change', () => {
+          const value = time.valueAsNumber;
+          const duplicate = settings.rules.some(
+            other => other !== rule && other.at === value
+          );
+
+          if (!time.validity.valid || duplicate) {
+            time.value = rule.at;
+            message.textContent = duplicate
+              ? 'That time already has a color change.'
+              : 'Enter a whole number of seconds greater than zero.';
+            return;
+          }
+
+          rule.at = value;
+          saveSettings();
+        });
+
+        color.addEventListener('input', () => {
+          rule.color = color.value;
+          saveSettings();
+        });
+
+        remove.addEventListener('click', () => {
+          settings.rules.splice(index, 1);
+          renderRules();
+          (rules.children[index]?.firstElementChild || add).focus();
+          saveSettings();
+        });
+
+        rules.append(row);
+      });
+    }
+
+    base.value = settings.base;
+    base.addEventListener('input', () => {
+      settings.base = base.value;
+      saveSettings();
+    });
+
+    add.addEventListener('click', () => {
+      const latest = settings.rules.reduce((max, rule) => Math.max(max, rule.at), 0);
+      settings.rules.push({ at: latest + 10, color: '#613d85' });
+      renderRules();
+      rules.lastElementChild.firstElementChild.focus();
+      saveSettings();
+    });
+
+    renderRules();
+    draw();
+  </script>
+</body>
+</html>
